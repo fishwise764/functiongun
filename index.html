@@ -151,12 +151,6 @@
   .upWrap{width:100%;max-width:440px}
   #upTitle{font-size:16px;letter-spacing:4px;color:#9fe4ff;text-align:center}
   #upSub{font-size:12px;color:#5f768a;text-align:center;margin:6px 0 16px}
-  /* 第一次过关时的技能说明：直接排在面板里，不另盖气泡，小屏也不会压住卡片 */
-  #upTip{font-size:12px;line-height:1.8;color:#8ff1ff;text-align:left;margin:-4px 0 14px;
-    padding:9px 11px;border-radius:10px;border-left:2px solid #2f88ab;
-    background:linear-gradient(90deg,rgba(46,150,190,.16),rgba(46,150,190,.03))}
-  #upTip b{color:#d9f7ff;font-weight:600}
-  #upTip.hide{display:none}
   #upList{display:flex;flex-direction:column;gap:10px}
   .upCard{display:flex;flex-direction:column;gap:5px;padding:13px 16px;border-radius:13px;cursor:pointer;
     background:linear-gradient(180deg,#0e1c26,#0a141c);border:1px solid #1d3444;
@@ -404,7 +398,6 @@
         <div class="upWrap">
           <div id="upTitle"></div>
           <div id="upSub">选一个技能，继续下一关</div>
-          <div id="upTip" class="hide"></div>
           <div id="upList"></div>
           <button id="upReroll" class="hide">命运重掷 · 重抽这一批</button>
         </div>
@@ -471,7 +464,7 @@
     <div class="sSec"><h4>基本玩法</h4><em>4 条</em></div>
     <ul class="rules">
       <li><i>01</i><span>在下面拼一个函数，<b>它的图像就是子弹的弹道</b>，子弹顺着曲线飞过去。</span></li>
-      <li><i>02</i><span><b>x 轴水平、y 轴竖直向上，x=0 就在炮口</b>，所以你只管形状：<b>f(x)=0</b> 水平直飞，<b>y=x</b> 是 45°，<b>常数项没用</b>；抛物线一直弯，<b>x²</b> 走几格就飞出天花板，横跨全场用 <b>-x²/80</b> 这种开口向下的；<b>|…|</b> 是 V 形，<b>eˣ</b> 越飞越陡。</span></li>
+      <li><i>02</i><span><b>x 轴水平、y 轴竖直向上，x=0 就在炮口</b>，所以你只管形状：<b>f(x)=0</b> 水平直飞，<b>y=x</b> 是 45°；<b>整条线是平的（y=-2 这种纯常数）一律当 0</b>，照样水平直飞——常数项不改变形状；抛物线一直弯，<b>x²</b> 走几格就飞出天花板，横跨全场用 <b>-x²/80</b> 这种开口向下的；<b>|…|</b> 是 V 形，<b>eˣ</b> 越飞越陡。</span></li>
       <li><i>03</i><span>中间的黑石头挡路，<b>撞上就炸</b>；石头能打穿，<b>同一个位置连打几发就掏出缺口</b>，后面的子弹能穿过去。</span></li>
       <li><i>04</i><span>落点越准扣血越多：<b>正中约 60</b>，打偏了只擦掉一点。</span></li>
     </ul>
@@ -1380,8 +1373,22 @@ function simulate(fn, from, dir, targets){
   // 式子按原样画：画面上就是 y = f(x)（高度相对炮台），不再减掉 f(0)。
   // 以前那句「常数项被抵掉」会让 f(0)≠0 的整条曲线被平移 f(0)：像 -3/(1+e^(-100x))
   // 这种阶跃正好落在 x=0 的，f(0) 取到的是阶跃中点 -1.5，于是落差只剩一半。
-  var f0 = fn(0), yStart = isFinite(f0) ? f0 : 0;
+  var f0 = fn(0);
   var g = function(t){ return fn(t); };
+
+  // 整条曲线是平的（y = -2 这种纯常数、y = 2 也一样）：常数项在这里不该有任何意义，
+  // 直接当 y = 0——炮弹贴着炮口水平飞。不这么认，式子一个常数就把整条弹道摁下去一大截，
+  // 看上去像炮弹离膛先自由落体一次。
+  var flat = true, lo = Infinity, hi = -Infinity, s, vv, seen = 0;
+  for(s = 0; s <= 40; s++){
+    vv = fn(s);
+    if(!isFinite(vv)){ flat = false; break; }
+    seen++;
+    if(vv < lo) lo = vv;
+    if(vv > hi) hi = vv;
+    if(hi - lo > 0.02) { flat = false; break; }      // 40 格里有起伏就不是常数了
+  }
+  if(seen < 2) flat = false;
 
   var step = 0.035;
   var aim = 0, y1 = isFinite(f0) ? fn(step) - f0 : fn(step);    // 炮管仍按起点附近的切线摆
@@ -1409,7 +1416,7 @@ function simulate(fn, from, dir, targets){
     yv = g(t);
     if(!isFinite(yv) || Math.abs(yv) > 600){ type = 'undef'; break; }
     x = ox + dir * t;
-    y = from.y + yv;                                            // 高度以炮台中心那一格为 0
+    y = from.y + (flat ? 0 : yv);                               // 高度以炮台中心那一格为 0；平的一律当 0
     // 反弹：把整条曲线按「三角波」折进场内——撞墙就镜像折回，折几次也数得清
     if(bounce && t <= tFold){
       fx = triFold(x, view.x0, view.x1);
@@ -1623,7 +1630,9 @@ var COACH_SETS = {
     {k:'say', tgt:'stage', side:'center',
      txt:'这块是<b>战场</b>：横着是 x 轴、竖着是 y 轴，一格就是 1，鼠标指哪儿左下角就报哪儿的坐标。'},
     {k:'say', tgt:'me', side:'bottom', pad:18,
-     txt:'这是<b>你的炮台</b>：炮弹从炮口出膛，函数也从这里开始算——式子决定形状，炮口决定起点。'},
+     txt:'这是<b>你的炮台</b>：炮弹从炮口出膛，函数也从这里开始算——式子决定形状，炮口决定起点。' +
+         '<b>加常数项没有意义</b>：它只把整条线上下平移，形状一点不变（{m:0.15x} 加 5 还是同一条线）；' +
+         '整条平的（{m:-2}）就当水平直飞。'},
     {k:'say', tgt:'foe', side:'left', pad:18,
      txt:'这是<b>敌人</b>：曲线只要从它身上穿过去，它就掉血。打光这一关的敌人就过关。'},
     {k:'say', tgt:'exprRow', side:'top', pad:6,
@@ -1822,7 +1831,7 @@ function coachPlace(){
 
   // 窄屏：卡片本身占满整行，气泡贴着卡片摆就把另外两张盖住了——
   // 改成挂在整列卡片下面（面板这时已经被顶到屏幕上方），三张都还看得见
-  if(st && st.tgt === 'upCard' && vw < 620){
+  if(st && (st.tgt === 'upCard' || st.tgt === 'upList') && vw < 620){
     var ulr = coachRectOf(upList);
     if(ulr){ tp = ulr; side = 'bottom'; }
   }
@@ -1993,14 +2002,20 @@ function coachHitDone(){
 document.getElementById('coachNext').addEventListener('click', coachNext);
 document.getElementById('coachSkip').addEventListener('click', coachFinish);
 
-// 鼠标也算「任意键」：点气泡（不要点按钮）照样翻页
-document.getElementById('coachBox').addEventListener('click', function(e){
+// 鼠标也算「任意键」：点气泡、或者点战场那块暗底（气泡外面）都翻一页。
+// 「跳过」「下一步」「三选一的卡片 / 结算页」有自己的用途，一律让给它们，别顺手翻页、也别重复翻。
+document.addEventListener('click', function(e){
   if(!coachBoxOn || coachStep < 0) return;
   var st = COACH_STEPS[coachStep];
   if(!st || st.k === 'act') return;                     // 该自己动手那一步不翻页
-  if(e.target.closest('#coachSkip') || e.target.closest('#coachNext')) return;
+  var t = e.target;
+  if(!t || !t.closest) return;
+  if(t.closest('#coachSkip') || t.closest('#coachNext')) return;
+  if(!t.closest('#coachBox') && (t.closest('#up') || t.closest('#over') || t.closest('#exprRow') ||
+     t.closest('#keys') || t.closest('#top') || t.closest('.page'))) return;
+  if(!t.closest('#coachBox') && !t.closest('#stage')) return;
   coachNext();
-});
+}, true);
 
 // 对话气泡：按任意键也能翻页（不用非得去点「下一步」）
 // 用捕获阶段拦下来，免得同一个键又被输入栏吃掉
@@ -2290,10 +2305,13 @@ function drawThree(mix){
   return picks;
 }
 
-// 第一次三选一：把这一批三张一张一张讲一遍（名字、品阶、主动 / 被动、这一级的数值）
+// 第一次三选一：先总说这三张是什么，再把三张一张一张讲一遍（名字、品阶、主动 / 被动、这一级的数值）
 var lastPicks = null;      // 这一批发的是哪三张（教程要点着讲）
 function buildSkillCoach(){
   var picks = lastPicks || [], arr = [], i, u, R, owned, a;
+  arr.push({k:'say', tgt:'upList', side:'right', pad:8,
+    txt:'这一关送你<b>三张强化</b>，只能挑<b>一张</b>带进下一关——挑完立刻生效，一直跟到这一局结束。' +
+        '技能分<b>主动</b>和<b>被动</b>两种，我按顺序一张一张说。'});
   for(i = 0; i < picks.length; i++){
     (function(u, i){
       R = RARITY[u.rarity] || RARITY.common;
@@ -2314,22 +2332,11 @@ function buildSkillCoach(){
 function offerUpgrades(keepReroll){
   var picks, i, u, R;
   if(!keepReroll) mods.rr = mods.cnt.reroll || 0;   // 命运重掷：每次三选一刷新次数
-  var tipOn = coachPhase() !== 'done' && !keepReroll;
-  picks = drawThree(tipOn);                         // 教程那一批：主动 / 被动都保证有
+  var mixOn = coachPhase() !== 'done' && !keepReroll;   // 教程那一批：主动 / 被动都要有，好一张一张讲
+  picks = drawThree(mixOn);
   lastPicks = picks;
 
   upTitle.textContent = '第 ' + level + ' 关通过';
-  // 第一次过关：把技能规则直接写在面板里讲一遍，选完就收起来，以后不再出现
-  var tip = document.getElementById('upTip');
-  if(tip){
-    if(tipOn){
-      tip.innerHTML = '<b>技能怎么带</b>：每过一关从这三张里挑一张，' +
-                      '<b>同一个技能再选一次就是升级</b>，升到卡上写的上限为止。';
-      tip.classList.remove('hide');
-    }else{
-      tip.classList.add('hide');
-    }
-  }
   upList.innerHTML = '';
   for(i = 0; i < picks.length; i++){
     (function(u){
